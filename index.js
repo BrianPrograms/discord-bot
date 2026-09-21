@@ -3,6 +3,7 @@ require("dotenv").config();
 const { Client, GatewayIntentBits, Partials } = require("discord.js");
 const OpenAI = require("openai");
 const axios = require("axios");
+const { startMake10Scheduler } = require("./make10Announcement");
 
 console.log("[Startup] DISCORD_BOT_TOKEN present:", !!process.env.DISCORD_BOT_TOKEN);
 console.log("[Startup] OPENAI_API_KEY present:", !!process.env.OPENAI_API_KEY);
@@ -541,6 +542,7 @@ client.once("ready", async function () {
   console.log("[Discord] Client initiated as " + client.user.username);
   console.log("[Discord] Logged in as " + client.user.tag);
   console.log("[Discord] Guild count: " + String(client.guilds.cache.size));
+  startMake10Scheduler(client);
 });
 
 client.on("messageCreate", async function (message) {

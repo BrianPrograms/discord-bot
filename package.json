@@ -4,7 +4,9 @@
   "description": "My discord bot",
   "main": "index.js",
   "scripts": {
-    "start": "node index.js"
+    "start": "node index.js",
+    "test": "node --test",
+    "make10:check": "node scripts/make10-check.js"
   },
   "author": "nguget",
   "license": "ISC",

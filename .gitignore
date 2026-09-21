@@ -1,2 +1,4 @@
 node_modules/
 .env
+data/make10-state.json
+data/make10-state.json.tmp

@@ -7,6 +7,33 @@ Existing features use `DISCORD_BOT_TOKEN`, `OPENAI_API_KEY`, and `SERPAPI_KEY`.
 
 ## Contextual conversations
 
+The conversational persona prioritises natural chat over summarising its context.
+It follows the channel's tone without forcing slang, explaining every joke, or
+adding verdicts. Playful fictional persona jokes and friendly roasts are allowed;
+serious identity questions still get honest answers. Unknowns can get a casual
+"idk", an explicitly labelled low-stakes guess, or an invitation for the relevant
+eligible member to answer. Guesses and persona fiction are not stored as facts.
+Harmless running jokes can be saved as attributed `banter` notes, distinct from
+factual profiles. Sensitive/private details remain excluded. The separate `!ask`
+factual-assistant prompt is unchanged. These are generation instructions, not a
+guarantee that every live response will match the desired tone.
+
+The bot can develop and remember its own fictional character. Separate `personas`
+records in `data/conversation.json` hold traits, running jokes and fictional
+backstory, scoped to the server and channel. These are supplied to later social
+responses as `fictionalPersona`, never as member facts or to the `!ask` handler.
+The model can add, revise or retire details using stable keys. New details must
+quote text from the outgoing message and are committed only after Discord accepts
+the send. Cancelled drafts, empty responses and failed sends do not add persona
+memories. A crash between sending and saving can lose a new detail.
+
+Each channel keeps up to 20 persona entries, expiring 180 days after their latest
+update. Entries are explicitly marked fictional and retain the source message ID.
+The bot is encouraged to build character naturally without forcing a bit into
+every message or treating playful stories as real events. Existing memory files
+load automatically with an empty persona section; no reset or new environment
+variable is needed. The existing conversation memory reset also resets persona.
+
 Responses are posted as normal channel messages, not Discord replies. The bot
 shows a typing indicator while generating conversational responses and refreshes
 it every eight seconds until generation finishes. Typing failures do not block

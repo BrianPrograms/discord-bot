@@ -1,6 +1,7 @@
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const { PermissionFlagsBits: P } = require('discord.js');
+const { isCommandLike } = require('./messageRouting');
 const DAY = 86400000;
 const MONTH = 30 * DAY;
 const FILE = path.join(__dirname, 'data', 'conversation.json');
@@ -137,7 +138,8 @@ class Conversation {
   prune() {
     const cutoff = this.now() - MONTH;
     for (const [id, channel] of Object.entries(this.state.channels)) {
-      channel.rows = channel.rows.filter(r => r.at >= cutoff).slice(-60);
+      channel.rows = channel.rows.filter(r => r.at >= cutoff && (r.bot ||
+        !isCommandLike(r.inputText ?? (r.text === '[image attachment]' && r.images?.length ? '' : r.text), this.client.user?.id))).slice(-60);
       if (!channel.rows.length) delete this.state.channels[id];
     }
     for (const [id, member] of Object.entries(this.state.members)) {
@@ -162,6 +164,7 @@ class Conversation {
   }
 
   record(message) {
+    if (!message.author.bot && isCommandLike(message.content, this.client.user?.id)) return;
     const images = extractImages(message);
     const gifs = [
       ...Array.from(message.attachments?.values() || []).map(a => a.url),
@@ -178,7 +181,8 @@ class Conversation {
     }
     channel.rows.push({ id: message.id, user: message.author.id, bot: message.author.bot,
       name: message.member?.displayName || message.author.username, text: text.slice(0, 2000),
-      at: message.createdTimestamp, replyTo: message.reference?.messageId || null, images });
+      at: message.createdTimestamp, replyTo: message.reference?.messageId || null, images,
+      inputText: (message.content || '').slice(0, 2000) });
     channel.rows.sort((a, b) => a.at - b.at);
     channel.rows = channel.rows.slice(-60);
     if (!message.author.bot) {
@@ -318,11 +322,12 @@ Return JSON {"text":"reply or empty string", "notes":[{"userId":"ID", "sourceId"
 
   handle(message) {
     if (!message.guild) return Promise.resolve(false);
+    if (isCommandLike(message.content, this.client.user?.id)) return Promise.resolve(false);
     return this.enqueue(message.channel.id, async () => {
       const reference = await this.context(message);
       if (message.author.bot) return false;
-      // Explicit commands remain owned by the original handler.
-      if (/^!/.test(message.content) || message.content.toLowerCase() === 'test') return false;
+      // The plain-text test command remains owned by the original handler.
+      if (message.content.toLowerCase() === 'test') return false;
       const direct = message.mentions.users.has(this.client.user.id) || reference?.author.id === this.client.user.id ||
         matchesName(message.content, this.env.BOT_NAME || '', this.env.BOT_NAME_ALIASES || '');
       const channel = this.state.channels[message.channel.id];

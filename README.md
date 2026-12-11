@@ -50,6 +50,14 @@ This is approximate matching, not perfect phonetic recognition. Add comma-separa
 `BOT_NAME_ALIASES` for other nicknames. Existing `!` commands retain their original 
 handlers.
 
+Messages beginning with punctuation or symbols (after whitespace), such as `$`,
+`/`, `?`, `.`, or `!`, are excluded from casual responses, GIF triggers and human
+conversation history. Recognised `!ask`, `!roll`, `!ping` and `!echo` commands still
+run their own handlers. Emoji-led chat and a leading @mention of this bot are
+exceptions. A command prefix still wins if the bot is named/mentioned later in
+the message or the command is a reply. This deliberately also skips messages
+starting with quotes, Markdown markers or brackets. No `.env` change is needed.
+
 `conversation.js` replaces the old slang/style reaction path. It supplies the model
 with up to 60 messages from the same channel, including speakers, reply IDs, GIF
 URLs and timestamps. It fetches recent history once on first use after restart.

@@ -6,6 +6,7 @@ const axios = require("axios");
 const { startMake10Scheduler } = require("./make10Announcement");
 const { Conversation, withTyping } = require("./conversation");
 const { prepareAskInput, answerAsk } = require("./ask");
+const { isCommandLike, isOwnCommand } = require("./messageRouting");
 
 console.log("[Startup] DISCORD_BOT_TOKEN present:", !!process.env.DISCORD_BOT_TOKEN);
 console.log("[Startup] OPENAI_API_KEY present:", !!process.env.OPENAI_API_KEY);
@@ -213,6 +214,8 @@ client.on("messageCreate", async function (message) {
     }
 
     const content = (message.content || "").trim();
+    const commandLike = isCommandLike(content, client.user.id);
+    if (commandLike && !isOwnCommand(content)) return;
     if (!content && !message.reference?.messageId && !message.mentions.users.has(client.user.id)) {
       await conversation.context(message);
       return;
@@ -226,7 +229,7 @@ client.on("messageCreate", async function (message) {
       console.error("[Conversation] Reply failed:", err.message);
     }
 
-    if (containsSixtySeven(content)) {
+    if (!commandLike && containsSixtySeven(content)) {
       const tenor = randomItem(sixtySevenTenors);
       await message.channel.sendTyping();
       await delay(randomDelay(800, 1600));

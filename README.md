@@ -3,7 +3,78 @@
 Single-instance Node.js bot, run with `npm start` (Node 22 recommended).
 Copy `.env.example` to `.env` only for a new installation; preserve existing secrets.
 Existing features use `DISCORD_BOT_TOKEN`, `OPENAI_API_KEY`, and `SERPAPI_KEY`.
-`BOT_NAME` belongs to the currently disabled dad-joke feature.
+`BOT_NAME` controls the conversational bot name.
+
+## Contextual conversations
+
+The bot responds to direct user mentions, replies to its messages, and approximate
+case-insensitive matches for `BOT_NAME`. Short names require exact whole-word 
+matches; longer names allow small spelling differences across up to four words. 
+This is approximate matching, not perfect phonetic recognition. Add comma-separated 
+`BOT_NAME_ALIASES` for other nicknames. Existing `!` commands retain their original 
+handlers.
+
+`conversation.js` replaces the old slang/style reaction path. It supplies the model
+with up to 60 messages from the same channel, including speakers, reply IDs, GIF
+URLs and timestamps. It fetches recent history once on first use after restart.
+Reactions use that conversation rather than just the triggering word. Length varies
+with the situation. Repeated-message chains and HAPPY BIRTHDAY spelling have
+deterministic recognition; other spelling chains are passed to the model, which
+is instructed to abstain when the next letter is ambiguous. Optional reactions
+retain a two-minute channel cooldown; direct requests bypass it and are queued.
+
+The model can choose an existing channel GIF or mention up to two people. Only
+members observed speaking within 30 days, still in the server, and with verified
+access to the destination channel are eligible (up to 50 most recently active
+members considered per reply). This can include members outside the current
+conversation. Everyone/role pings and other user pings are blocked. Activity is
+learned from observed messages and bounded history, not an exhaustive server scan.
+
+Member notes are extracted during response generation and stored under Discord
+account IDs with evidence message IDs, timestamps and source channels. Self-reports,
+third-party reports and tentative name guesses remain distinct. A greeting/reply
+can suggest a name; it is not proof. Notes from one channel are not supplied in
+another, avoiding disclosure of private-channel context. The model is instructed
+to remember non-sensitive interests/preferences/plans and to avoid rumours as facts;
+extraction and interpretation remain probabilistic. No extra model call runs for
+every silent message. Recent history is available to the next generated response.
+
+Conversation history and profiles persist in Git-ignored `data/conversation.json`,
+written through a temporary file and rename. Keep it writable and on persistent
+VM storage. Retention is bounded to 60 messages per channel, 20 notes per member,
+and 30 days; inactive profiles expire. This content is sent to OpenAI for response
+generation. A corrupt memory file disables this conversation path with a logged
+error rather than overwriting the file; other commands and Make 10 still run.
+To reset conversation memory, stop PM2 and remove only `data/conversation.json`,
+then restart. Make 10 state is separate.
+
+### Rare unprompted messages
+
+Enabled by default. Every 15 minutes, each known eligible channel has a 0.2% chance
+of a follow-up attempt, only between 09:00 and 21:00 Sydney time, after 30 minutes
+of silence, and within 24 hours of the latest human message. At most one attempt
+per channel per 24 hours is persisted, including attempts where the model chooses
+silence. Channels whose last message is from a bot are skipped. History is refreshed
+before generation and checked again before sending to avoid interrupting new chat.
+Time awareness is supplied explicitly, but the model's interpretation is not a
+guarantee of understanding an ambiguous plan.
+
+Optional environment settings:
+
+```dotenv
+BOT_NAME=
+BOT_NAME_ALIASES=
+BOT_PROACTIVE_ENABLED=true
+BOT_PROACTIVE_CHANNEL_IDS=
+```
+
+Set `BOT_PROACTIVE_ENABLED=false` to disable unprompted messages. Set
+`BOT_PROACTIVE_CHANNEL_IDS` to comma-separated channel IDs to restrict them;
+blank means channels the bot has observed. This feature needs View Channel,
+Read Message History and Send Messages, plus the existing Message Content intent.
+Keep a single PM2 instance, run `npm test`, then restart it with `--update-env` after
+changing configuration. These changes need no new dependencies. Tests use fake
+Discord and OpenAI clients, and do not validate live model quality or send messages.
 
 ## Make 10 announcements
 

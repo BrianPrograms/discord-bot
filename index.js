@@ -4,6 +4,7 @@ const { Client, GatewayIntentBits, Partials } = require("discord.js");
 const OpenAI = require("openai");
 const axios = require("axios");
 const { startMake10Scheduler } = require("./make10Announcement");
+const { Conversation } = require("./conversation");
 
 console.log("[Startup] DISCORD_BOT_TOKEN present:", !!process.env.DISCORD_BOT_TOKEN);
 console.log("[Startup] OPENAI_API_KEY present:", !!process.env.OPENAI_API_KEY);
@@ -21,6 +22,8 @@ const client = new Client({
 
 const token = process.env.DISCORD_BOT_TOKEN;
 const openai = new OpenAI({ apiKey: process.env.OPENAI_API_KEY });
+const conversation = new Conversation(client, openai);
+conversation.loaded.catch(err => console.error("[Conversation] Could not load memory:", err.message));
 
 client.on("error", function (err) {
   console.error("[Discord client error]", err);
@@ -66,46 +69,9 @@ const sixtySevenTenors = [
   "https://tenor.com/oWvtx1fMDEU.gif"
 ];
 
-const slangPatterns = [
-  { term: "lmao", regex: /\blmao\b/i },
-  { term: "lol", regex: /\blol\b/i },
-  { term: "bruh", regex: /\bbruh\b/i },
-  { term: "wow", regex: /\bwow\b/i },
-  { term: "omg", regex: /\bomg\b/i },
-  { term: "nah", regex: /\bnah\b/i },
-  { term: "huh", regex: /\bhuh\b/i },
-  { term: "yikes", regex: /\byikes\b/i },
-  { term: "fafo", regex: /\bfafo\b/i },
-  { term: "stfu", regex: /\bstfu\b/i },
-  { term: "ngl", regex: /\bngl\b/i },
-  { term: "idc", regex: /\bidc\b/i },
-  { term: "fr", regex: /\bfr\b/i },
-  { term: "tbh", regex: /\btbh\b/i },
-  { term: "wtf", regex: /\bwtf\b/i },
-  { term: "ikr", regex: /\bikr\b/i },
-  { term: "smh", regex: /\bsmh\b/i },
-  { term: "lowk", regex: /\blowk\b/i }
-];
-
 const userMemory = {};
 const MAX_TURNS = 20;
 const SUMMARY_TARGET = 500;
-
-const guildStyleMemory = {};
-const MAX_STYLE_MESSAGES = 200;
-
-const guildRecentGifMemory = {};
-const MAX_GIF_MESSAGES = 100;
-const RANDOM_GIF_REPLY_PROBABILITY = 0.2;
-
-const randomReplyCooldowns = new Map();
-const RANDOM_REPLY_COOLDOWN_MS = 3 * 60 * 1000;
-const RANDOM_REPLY_PROBABILITY = 0.025;
-
-const slangReplyCooldowns = new Map();
-const SLANG_REPLY_COOLDOWN_MS = 2 * 60 * 1000;
-const SLANG_REPLY_PROBABILITY = 0.35;
-const SLANG_OPPOSITE_REACTION_PROBABILITY = 0.25;
 
 function randomItem(arr) {
   return arr[Math.floor(Math.random() * arr.length)];
@@ -163,117 +129,6 @@ function isSearchNeeded(text) {
     .replace(/^[`"'“”‘’\s]+|[`"'“”‘’\s]+$/g, "")
     .replace(/\.$/, "");
   return normalised === "search_needed";
-}
-
-function isNormalChatMessage(content) {
-  const trimmed = (content || "").trim();
-  if (!trimmed) return false;
-  if (!/^[a-zA-Z]/.test(trimmed)) return false;
-  if (/^[!/$?]/.test(trimmed)) return false;
-  if (/^https?:\/\//i.test(trimmed)) return false;
-  if (/^```/.test(trimmed)) return false;
-  if (trimmed.length < 2) return false;
-  return true;
-}
-
-function addToGuildStyleMemory(guildId, message) {
-  if (!guildId) return;
-
-  if (!guildStyleMemory[guildId]) {
-    guildStyleMemory[guildId] = [];
-  }
-
-  guildStyleMemory[guildId].push({
-    content: message.content.trim(),
-    authorId: message.author.id,
-    channelId: message.channel.id,
-    timestamp: Date.now()
-  });
-
-  if (guildStyleMemory[guildId].length > MAX_STYLE_MESSAGES) {
-    guildStyleMemory[guildId].shift();
-  }
-}
-
-function canRandomReplyInChannel(channelId) {
-  const last = randomReplyCooldowns.get(channelId) || 0;
-  return Date.now() - last >= RANDOM_REPLY_COOLDOWN_MS;
-}
-
-function markRandomReply(channelId) {
-  randomReplyCooldowns.set(channelId, Date.now());
-}
-
-function shouldRandomlyReply(probability) {
-  const chance = typeof probability === "number" ? probability : RANDOM_REPLY_PROBABILITY;
-  return Math.random() < chance;
-}
-
-function canSlangReplyInChannel(channelId) {
-  const last = slangReplyCooldowns.get(channelId) || 0;
-  return Date.now() - last >= SLANG_REPLY_COOLDOWN_MS;
-}
-
-function markSlangReply(channelId) {
-  slangReplyCooldowns.set(channelId, Date.now());
-}
-
-function shouldReplyToSlang() {
-  return Math.random() < SLANG_REPLY_PROBABILITY;
-}
-
-function isGifImageUrl(url) {
-  return typeof url === "string" && /\.gif($|\?)/i.test(url);
-}
-
-function addGifToGuildMemory(guildId, url) {
-  if (!guildId || !url) return;
-  if (!isGifImageUrl(url)) return;
-
-  if (!guildRecentGifMemory[guildId]) {
-    guildRecentGifMemory[guildId] = [];
-  }
-
-  guildRecentGifMemory[guildId].push({
-    url: url,
-    timestamp: Date.now()
-  });
-
-  if (guildRecentGifMemory[guildId].length > MAX_GIF_MESSAGES) {
-    guildRecentGifMemory[guildId].shift();
-  }
-}
-
-function getRandomRecentGif(guildId) {
-  const gifs = guildRecentGifMemory[guildId] || [];
-  if (gifs.length === 0) return null;
-  return randomItem(gifs).url;
-}
-
-function extractGifUrlsFromMessage(message) {
-  const urls = [];
-
-  for (const attachment of message.attachments.values()) {
-    if (attachment.url && isGifImageUrl(attachment.url)) {
-      urls.push(attachment.url);
-    }
-  }
-
-  for (const embed of message.embeds) {
-    if (embed.url && isGifImageUrl(embed.url)) {
-      urls.push(embed.url);
-    }
-
-    if (embed.image && embed.image.url && isGifImageUrl(embed.image.url)) {
-      urls.push(embed.image.url);
-    }
-
-    if (embed.thumbnail && embed.thumbnail.url && isGifImageUrl(embed.thumbnail.url)) {
-      urls.push(embed.thumbnail.url);
-    }
-  }
-
-  return Array.from(new Set(urls));
 }
 
 async function replyInChunks(message, text, chunkSize) {
@@ -347,219 +202,37 @@ async function serpSearch(query) {
   }
 }
 
-function summariseGuildStyle(guildId) {
-  const memory = guildStyleMemory[guildId] || [];
-  const sample = memory.slice(-30);
-
-  if (sample.length === 0) {
-    return "No strong style signal yet. Keep replies casual, short, and natural.";
-  }
-
-  let lowercaseCount = 0;
-  let emojiCount = 0;
-  let slangCount = 0;
-  let shortCount = 0;
-  let chaoticCount = 0;
-
-  const slangRegex = /\b(lol|lmao|bruh|bro|fr|tbh|lowk|ngl|wtf|ikr|smh|nah|yikes|omg|idk|rn|af|sus|cap)\b/i;
-  const emojiRegex = /[\p{Extended_Pictographic}]/gu;
-
-  for (const entry of sample) {
-    const text = entry.content.trim();
-    if (!text) continue;
-
-    if (text === text.toLowerCase()) {
-      lowercaseCount += 1;
-    }
-
-    if (emojiRegex.test(text)) {
-      emojiCount += 1;
-    }
-
-    if (slangRegex.test(text)) {
-      slangCount += 1;
-    }
-
-    if (text.split(/\s+/).length <= 6) {
-      shortCount += 1;
-    }
-
-    if (/[!?]{2,}|😭|💀|lmao|wtf|bro|nah/i.test(text)) {
-      chaoticCount += 1;
-    }
-  }
-
-  const total = sample.length;
-
-  const lowercaseStyle = lowercaseCount / total >= 0.7 ? "mostly lowercase" : "mixed capitalisation";
-  const emojiStyle = emojiCount / total >= 0.4 ? "emoji appears fairly often" : "emoji is used sparingly";
-  const slangStyle = slangCount / total >= 0.35 ? "slang-heavy" : "not heavily slang-based";
-  const lengthStyle = shortCount / total >= 0.6 ? "messages are usually short and blunt" : "messages are mixed in length";
-  const chaosStyle = chaoticCount / total >= 0.35 ? "tone is slightly chaotic, joking, or reactive" : "tone is fairly restrained";
-
-  return "Observed server style: " +
-    lowercaseStyle + ", " +
-    emojiStyle + ", " +
-    slangStyle + ", " +
-    lengthStyle + ", " +
-    chaosStyle + ".";
-}
-
-async function generateContextualSlangReply(term, currentMessage, guildId, shouldContradict) {
-  const memory = guildStyleMemory[guildId] || [];
-  const recentExamples = memory
-    .slice(-8)
-    .map(function (m) {
-      return "- " + m.content;
-    })
-    .join("\n");
-
-  const styleSummary = summariseGuildStyle(guildId);
-
-  try {
-    const completion = await openai.chat.completions.create({
-      model: "gpt-5",
-      messages: [
-        {
-          role: "system",
-          content:
-            "You are casually reacting in a Discord server. " +
-            "You are not explaining slang. You are joining the conversation like another person in the server."
-        },
-        {
-          role: "system",
-          content: styleSummary
-        },
-        {
-          role: "system",
-          content:
-            "Closely mirror the recent examples for lowercase usage, slang density, punctuation, emoji frequency, brevity, and humour style. " +
-            "Keep the reply short, usually 2 to 12 words, never more than 16 words. " +
-            "Do not sound polished. Do not sound formal unless the server somehow is formal. " +
-            "Do not mention being a bot or AI. " +
-            "Return only the reply text."
-        },
-        {
-          role: "system",
-          content:
-            "The user used the slang term '" + term + "' in reaction to something. " +
-            "React to the situation itself, not to the word as a definition. " +
-            (shouldContradict
-              ? "Take the opposite or dissenting reaction in a natural way if it fits."
-              : "Usually align with the implied reaction naturally.")
-        },
-        {
-          role: "system",
-          content: "Recent server style examples:\n" + (recentExamples || "- no examples available")
-        },
-        {
-          role: "user",
-          content: "Message containing the slang:\n" + currentMessage
-        }
-      ]
-    });
-
-    const text =
-      completion.choices &&
-      completion.choices[0] &&
-      completion.choices[0].message &&
-      completion.choices[0].message.content
-        ? completion.choices[0].message.content.trim()
-        : "";
-
-    if (!text) return null;
-    return text;
-  } catch (err) {
-    console.error("[Contextual slang reply error]", err);
-    return null;
-  }
-}
-
-async function generateRandomStyleReply(currentMessage, guildId) {
-  const memory = guildStyleMemory[guildId] || [];
-  const recentExamples = memory
-    .slice(-8)
-    .map(function (m) {
-      return "- " + m.content;
-    })
-    .join("\n");
-
-  const styleSummary = summariseGuildStyle(guildId);
-
-  try {
-    const completion = await openai.chat.completions.create({
-      model: "gpt-5",
-      messages: [
-        {
-          role: "system",
-          content:
-            "You are casually chiming into a Discord server. " +
-            "Your reply must sound like it came from this specific server, not from a generic chatbot."
-        },
-        {
-          role: "system",
-          content: styleSummary
-        },
-        {
-          role: "system",
-          content:
-            "Closely mirror the recent examples for lowercase usage, slang density, punctuation, emoji frequency, brevity, and humour style. " +
-            "If the examples are dry, be dry. If they are blunt, be blunt. If they are chaotic, be slightly chaotic. " +
-            "Keep the reply short, usually 3 to 12 words, never more than 18 words. " +
-            "Do not explain anything. Do not narrate. Do not sound polished. Do not sound formal unless the examples are formal. " +
-            "Do not mention being a bot or AI. " +
-            "If the message is confusing, absurd, or out of context, a short confused reaction is acceptable. " +
-            "Return only the reply text."
-        },
-        {
-          role: "system",
-          content: "Recent server style examples:\n" + (recentExamples || "- no examples available")
-        },
-        {
-          role: "user",
-          content: "Current message:\n" + currentMessage
-        }
-      ]
-    });
-
-    const text =
-      completion.choices &&
-      completion.choices[0] &&
-      completion.choices[0].message &&
-      completion.choices[0].message.content
-        ? completion.choices[0].message.content.trim()
-        : "";
-
-    if (!text) return null;
-    return text;
-  } catch (err) {
-    console.error("[Random style reply error]", err);
-    return null;
-  }
-}
-
 client.once("ready", async function () {
   console.log("[Discord] Client initiated as " + client.user.username);
   console.log("[Discord] Logged in as " + client.user.tag);
   console.log("[Discord] Guild count: " + String(client.guilds.cache.size));
   startMake10Scheduler(client);
+  conversation.start();
 });
 
 client.on("messageCreate", async function (message) {
   try {
-    if (message.author.bot) return;
+    if (message.author.bot) {
+      if (message.author.id === client.user.id) {
+        await conversation.loaded;
+        conversation.record(message);
+      }
+      return;
+    }
 
     const content = (message.content || "").trim();
-    if (!content) return;
-
-    if (message.guild) {
-      const gifUrls = extractGifUrlsFromMessage(message);
-      for (const gifUrl of gifUrls) {
-        addGifToGuildMemory(message.guild.id, gifUrl);
-      }
+    if (!content) {
+      await conversation.context(message);
+      return;
     }
 
     const lower = content.toLowerCase();
+
+    try {
+      if (await conversation.handle(message)) return;
+    } catch (err) {
+      console.error("[Conversation] Reply failed:", err.message);
+    }
 
     if (containsSixtySeven(content)) {
       const tenor = randomItem(sixtySevenTenors);
@@ -567,46 +240,6 @@ client.on("messageCreate", async function (message) {
       await delay(randomDelay(800, 1600));
       await message.channel.send(tenor);
       return;
-    }
-
-    // const botName = process.env.BOT_NAME;
-    // const match = content.match(/^\s*i(?:\s*(?:'|’)?\s*m|\s+am)\s+([^.,!?;:]+)/i);
-    // if (match) {
-    //   const rest = match[1].trim();
-    //   if (rest.length > 0) {
-    //     const dadReply = "Hello " + rest + "! I'm " + botName +".";
-    //     await message.channel.sendTyping();
-    //     await delay(humanDelay(dadReply, 700, 1800));
-    //     await message.channel.send(dadReply);
-    //     return;
-    //   }
-    // }
-
-    for (const entry of slangPatterns) {
-      if (entry.regex.test(content)) {
-        if (message.guild && isNormalChatMessage(content)) {
-          addToGuildStyleMemory(message.guild.id, message);
-        }
-
-        if (canSlangReplyInChannel(message.channel.id) && shouldReplyToSlang()) {
-          const shouldContradict = Math.random() < SLANG_OPPOSITE_REACTION_PROBABILITY;
-          const reply = await generateContextualSlangReply(
-            entry.term,
-            content,
-            message.guild ? message.guild.id : null,
-            shouldContradict
-          );
-
-          if (reply) {
-            await message.channel.sendTyping();
-            await delay(humanDelay(reply, 700, 1800));
-            await message.channel.send(reply);
-            markSlangReply(message.channel.id);
-            return;
-          }
-        }
-        break;
-      }
     }
 
     if (lower === "test") {
@@ -702,31 +335,6 @@ client.on("messageCreate", async function (message) {
       return;
     }
 
-    if (message.guild && isNormalChatMessage(content)) {
-      addToGuildStyleMemory(message.guild.id, message);
-
-      if (canRandomReplyInChannel(message.channel.id) && shouldRandomlyReply(RANDOM_REPLY_PROBABILITY)) {
-        const recentGif = getRandomRecentGif(message.guild.id);
-
-        if (recentGif && Math.random() < RANDOM_GIF_REPLY_PROBABILITY) {
-          await message.channel.sendTyping();
-          await delay(randomDelay(900, 2200));
-          await message.channel.send(recentGif);
-          markRandomReply(message.channel.id);
-          return;
-        }
-
-        const randomReply = await generateRandomStyleReply(content, message.guild.id);
-
-        if (randomReply) {
-          await message.channel.sendTyping();
-          await delay(humanDelay(randomReply, 900, 2500));
-          await message.channel.send(randomReply);
-          markRandomReply(message.channel.id);
-          return;
-        }
-      }
-    }
   } catch (err) {
     console.error("[messageCreate handler error]", err);
     try {

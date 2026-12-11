@@ -7,6 +7,12 @@ Existing features use `DISCORD_BOT_TOKEN`, `OPENAI_API_KEY`, and `SERPAPI_KEY`.
 
 ## Contextual conversations
 
+Responses are posted as normal channel messages, not Discord replies. The bot
+shows a typing indicator while generating conversational responses and refreshes
+it every eight seconds until generation finishes. Typing failures do not block
+messages. Addressing the bot does not automatically ping the speaker; relevant
+model-selected mentions remain possible.
+
 The bot responds to direct user mentions, replies to its messages, and approximate
 case-insensitive matches for `BOT_NAME`. Short names require exact whole-word 
 matches; longer names allow small spelling differences across up to four words. 

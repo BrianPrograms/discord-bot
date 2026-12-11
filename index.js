@@ -134,7 +134,7 @@ function isSearchNeeded(text) {
 async function replyInChunks(message, text, chunkSize) {
   const size = typeof chunkSize === "number" ? chunkSize : 1900;
   for (let i = 0; i < text.length; i += size) {
-    await message.reply(text.slice(i, i + size));
+    await message.channel.send(text.slice(i, i + size));
   }
 }
 
@@ -243,23 +243,23 @@ client.on("messageCreate", async function (message) {
     }
 
     if (lower === "test") {
-      await message.reply("Test successful!");
+      await message.channel.send("Test successful!");
       return;
     }
 
     if (lower === "!roll") {
       const roll = Math.floor(Math.random() * 6) + 1;
-      await message.reply("🎲 You rolled a " + String(roll));
+      await message.channel.send("🎲 You rolled a " + String(roll));
       return;
     }
 
     if (lower.startsWith("!ping")) {
-      await message.reply("🏓 Pong!");
+      await message.channel.send("🏓 Pong!");
       return;
     }
 
     if (lower.startsWith("!echo ")) {
-      await message.reply(content.slice("!echo ".length));
+      await message.channel.send(content.slice("!echo ".length));
       return;
     }
 
@@ -268,7 +268,7 @@ client.on("messageCreate", async function (message) {
       const userPrompt = content.slice("!ask ".length).trim();
 
       if (!userPrompt) {
-        await message.reply("Ask me something like: !ask how do I center a div?");
+        await message.channel.send("Ask me something like: !ask how do I center a div?");
         return;
       }
 
@@ -338,7 +338,7 @@ client.on("messageCreate", async function (message) {
   } catch (err) {
     console.error("[messageCreate handler error]", err);
     try {
-      await message.reply("Oops, I had trouble handling your request.");
+      await message.channel.send("Oops, I had trouble handling your request.");
     } catch (replyErr) {
       console.error("[Reply failure]", replyErr);
     }

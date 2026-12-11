@@ -4,7 +4,8 @@ const { Client, GatewayIntentBits, Partials } = require("discord.js");
 const OpenAI = require("openai");
 const axios = require("axios");
 const { startMake10Scheduler } = require("./make10Announcement");
-const { Conversation } = require("./conversation");
+const { Conversation, withTyping } = require("./conversation");
+const { prepareAskInput, answerAsk } = require("./ask");
 
 console.log("[Startup] DISCORD_BOT_TOKEN present:", !!process.env.DISCORD_BOT_TOKEN);
 console.log("[Startup] OPENAI_API_KEY present:", !!process.env.OPENAI_API_KEY);
@@ -122,15 +123,6 @@ function containsSixtySeven(text) {
   });
 }
 
-function isSearchNeeded(text) {
-  const normalised = (text || "")
-    .trim()
-    .toLowerCase()
-    .replace(/^[`"'“”‘’\s]+|[`"'“”‘’\s]+$/g, "")
-    .replace(/\.$/, "");
-  return normalised === "search_needed";
-}
-
 async function replyInChunks(message, text, chunkSize) {
   const size = typeof chunkSize === "number" ? chunkSize : 1900;
   for (let i = 0; i < text.length; i += size) {
@@ -221,7 +213,7 @@ client.on("messageCreate", async function (message) {
     }
 
     const content = (message.content || "").trim();
-    if (!content) {
+    if (!content && !message.reference?.messageId && !message.mentions.users.has(client.user.id)) {
       await conversation.context(message);
       return;
     }
@@ -263,69 +255,18 @@ client.on("messageCreate", async function (message) {
       return;
     }
 
-    if (lower.startsWith("!ask ")) {
+    if (/^!ask(?:\s|$)/i.test(content)) {
       const userId = message.author.id;
-      const userPrompt = content.slice("!ask ".length).trim();
-
-      if (!userPrompt) {
-        await message.channel.send("Ask me something like: !ask how do I center a div?");
+      const input = await prepareAskInput(message);
+      if (!input) {
+        await message.channel.send("Ask me something like: !ask how do I center a div? You can also attach an image.");
         return;
       }
-
       if (!userMemory[userId]) userMemory[userId] = [];
-      userMemory[userId].push({ role: "user", content: userPrompt });
-
-      const context = [
-        {
-          role: "system",
-          content:
-            "You are a concise, helpful assistant in a Discord server. Keep answers short unless asked for detail. " +
-            "If you are missing important or recent information, respond with exactly: search_needed"
-        }
-      ].concat(userMemory[userId]);
-
-      await message.channel.sendTyping();
-
-      let completion = await openai.chat.completions.create({
-        model: "gpt-5",
-        messages: context
-      });
-
-      let answer =
-        completion.choices &&
-        completion.choices[0] &&
-        completion.choices[0].message &&
-        completion.choices[0].message.content
-          ? completion.choices[0].message.content
-          : "";
-
-      if (isSearchNeeded(answer)) {
-        const searchResults = await serpSearch(userPrompt);
-
-        const secondContext = [
-          {
-            role: "system",
-            content:
-              "You now have real Google search results. Always use them to answer the user, and include relevant links in your reply. Do NOT reply with search_needed in this turn."
-          },
-          { role: "system", content: "Web results:\n" + searchResults }
-        ].concat(userMemory[userId].slice(-6)).concat([{ role: "user", content: userPrompt }]);
-
-        completion = await openai.chat.completions.create({
-          model: "gpt-5",
-          messages: secondContext
-        });
-
-        answer =
-          completion.choices &&
-          completion.choices[0] &&
-          completion.choices[0].message &&
-          completion.choices[0].message.content
-            ? completion.choices[0].message.content.trim()
-            : "Sorry, I could not find anything.";
-      }
-
+      const answer = await withTyping(message.channel, () => answerAsk(openai, userMemory[userId], input, serpSearch));
       await replyInChunks(message, answer);
+      // Keep memory text-only: do not resend old image URLs or retain image payloads.
+      userMemory[userId].push({ role: "user", content: input.prompt + (input.images.length ? " [Images were supplied for this turn only.]" : "") });
       userMemory[userId].push({ role: "assistant", content: answer });
 
       if (userMemory[userId].length > MAX_TURNS) {

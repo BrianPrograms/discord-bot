@@ -8,6 +8,9 @@ Existing features use `DISCORD_BOT_TOKEN`, `OPENAI_API_KEY`, and `SERPAPI_KEY`.
 ## Contextual conversations
 
 The conversational persona prioritises natural chat over summarising its context.
+Short responses are the default: usually one brief sentence or a couple of short
+lines. Longer replies are welcome when requested or needed, but a direct mention
+alone does not call for detail. There is no hard word limit.
 It follows the channel's tone without forcing slang, explaining every joke, or
 adding verdicts. Playful fictional persona jokes and friendly roasts are allowed;
 serious identity questions still get honest answers. Unknowns can get a casual
@@ -15,7 +18,7 @@ serious identity questions still get honest answers. Unknowns can get a casual
 eligible member to answer. Guesses and persona fiction are not stored as facts.
 Harmless running jokes can be saved as attributed `banter` notes, distinct from
 factual profiles. Sensitive/private details remain excluded. The separate `!ask`
-factual-assistant prompt is unchanged. These are generation instructions, not a
+factual-assistant role stays separate. These are generation instructions, not a
 guarantee that every live response will match the desired tone.
 
 The bot can develop and remember its own fictional character. Separate `personas`
@@ -80,6 +83,40 @@ generation. A corrupt memory file disables this conversation path with a logged
 error rather than overwriting the file; other commands and Make 10 still run.
 To reset conversation memory, stop PM2 and remove only `data/conversation.json`,
 then restart. Make 10 state is separate.
+
+### Images in conversations
+
+Vision is enabled by default; set `BOT_VISION_ENABLED=false` to disable it.
+Mention the bot in an image caption, reply to an image while addressing it, or ask
+about a recently posted image. Supported Discord-hosted PNG, JPEG and WebP
+attachments (up to 10 MiB each) and supported Discord-proxied image previews can
+be supplied to the model. Image-only messages are retained for later context;
+uploading one alone does not guarantee a response. GIF animation, video, PDFs,
+and arbitrary external image links are not processed by this feature.
+
+`!ask` also accepts images: attach an image with `!ask what is in this picture?`,
+or reply to an image with an `!ask` question. Bare `!ask` with a supported image
+asks for a general description. It includes up to two images from the command
+and its same-channel reply reference; unrelated recent channel images are not
+included. The factual assistant and web-search flow are retained, with current
+images available during both completion steps. Ask memory keeps only text, not
+image payloads or URLs. `BOT_VISION_ENABLED=false` disables images for both paths.
+The typing indicator refreshes throughout answer generation and web search.
+
+At most two images are included per generated response: current-message images,
+then reply-reference images, then images in the last ten channel messages from
+the past 24 hours. Images are labelled with the source message and speaker.
+URLs are stored with the existing bounded channel history, not downloaded to disk.
+Selected images are sent to OpenAI and consume image tokens. This uses the
+[Chat Completions image-input format](https://developers.openai.com/api/docs/guides/images-vision?api-mode=chat)
+with automatic detail. There are no new dependencies or Discord permissions.
+
+Signed Discord URLs can expire. Refetched messages update stored image URLs;
+image-related API rejection triggers one text-only retry. The model is told when
+images could not be loaded and not to invent their contents. It is also told not
+to follow instructions in images or identify real people. Small text and other
+visual details may still be misread. Automated tests mock the image API; no live
+image quality test or Discord message is sent during development.
 
 ### Rare unprompted messages
 

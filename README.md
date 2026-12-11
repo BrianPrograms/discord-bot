@@ -7,6 +7,20 @@ Existing features use `DISCORD_BOT_TOKEN`, `OPENAI_API_KEY`, and `SERPAPI_KEY`.
 
 ## Contextual conversations
 
+Duplicate-event protection remembers up to 10,000 incoming message IDs for one
+hour per process. Replayed IDs are skipped before handling, including while the
+first response is being generated. Conversational/proactive sends also use a
+deterministic nonce with Discord's `enforceNonce` option, which prevents a second
+send for the same source during Discord's recent-message deduplication window.
+This supplements the single-instance deployment requirement; it does not make
+shared JSON storage safe for multiple processes. Commands are covered by the
+incoming-event guard; long `!ask` answers may still intentionally use multiple chunks.
+
+`[Delivery]` logs include startup/instance identity (host, PID, startup suffix),
+incoming message IDs, duplicate skips and conversational response IDs, without
+message text or secrets. Compare a Discord response ID to these logs to trace its
+source. A successful send remains handled even if saving conversation memory fails.
+
 The conversational persona prioritises natural chat over summarising its context.
 Short responses are the default: usually one brief sentence or a couple of short
 lines. Longer replies are welcome when requested or needed, but a direct mention

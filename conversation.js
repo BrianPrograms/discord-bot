@@ -2,6 +2,7 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const { PermissionFlagsBits: P } = require('discord.js');
 const { isCommandLike } = require('./messageRouting');
+const { createMessageGate, sendTracked, logDelivery } = require('./messageDelivery');
 const DAY = 86400000;
 const MONTH = 30 * DAY;
 const FILE = path.join(__dirname, 'data', 'conversation.json');
@@ -112,6 +113,7 @@ class Conversation {
     this.file = options.file || FILE;
     this.now = options.now || Date.now;
     this.random = options.random || Math.random;
+    this.claimMessage = createMessageGate({ now: this.now });
     this.env = options.env || process.env;
     this.state = { channels: {}, members: {}, personas: {} };
     this.pendingPersona = new WeakMap();
@@ -323,6 +325,10 @@ Return JSON {"text":"reply or empty string", "notes":[{"userId":"ID", "sourceId"
   handle(message) {
     if (!message.guild) return Promise.resolve(false);
     if (isCommandLike(message.content, this.client.user?.id)) return Promise.resolve(false);
+    if (!this.claimMessage(message.id)) {
+      logDelivery('duplicate-conversation-skipped', { sourceId: message.id, channelId: message.channel.id });
+      return Promise.resolve(true);
+    }
     return this.enqueue(message.channel.id, async () => {
       const reference = await this.context(message);
       if (message.author.bot) return false;
@@ -343,11 +349,16 @@ Return JSON {"text":"reply or empty string", "notes":[{"userId":"ID", "sourceId"
       if (!payload.content && direct) payload.content = 'What did you want to ask me?';
       if (!payload.content) return false;
       if (!direct && pattern) await message.channel.sendTyping().catch(() => {});
-      const sent = await message.channel.send(payload);
-      this.commitPersona(message.channel, payload, sent);
-      this.record(sent);
+      const sent = await sendTracked(message.channel, payload, message.id);
       this.lastReply.set(message.channel.id, this.now());
-      await this.save();
+      // Once Discord accepts the response, a storage error must not permit fall-through.
+      try {
+        if (sent.content === payload.content) this.commitPersona(message.channel, payload, sent);
+        this.record(sent);
+        await this.save();
+      } catch (error) {
+        console.error('[Conversation] Response sent, but memory update failed:', error.message);
+      }
       return true;
     });
   }
@@ -375,8 +386,8 @@ Return JSON {"text":"reply or empty string", "notes":[{"userId":"ID", "sourceId"
         // Avoid interrupting new messages that arrived during generation.
         const newest = await channel.messages.fetch({ limit: 1 });
         if (newest.first()?.id !== latest || !payload.content) return;
-        const sent = await channel.send(payload);
-        this.commitPersona(channel, payload, sent);
+        const sent = await sendTracked(channel, payload, latest, 'proactive');
+        if (sent.content === payload.content) this.commitPersona(channel, payload, sent);
         this.record(sent);
         this.lastReply.set(id, this.now());
         await this.save();

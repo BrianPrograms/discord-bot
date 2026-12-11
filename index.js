@@ -7,6 +7,9 @@ const { startMake10Scheduler } = require("./make10Announcement");
 const { Conversation, withTyping } = require("./conversation");
 const { prepareAskInput, answerAsk } = require("./ask");
 const { isCommandLike, isOwnCommand } = require("./messageRouting");
+const { createMessageGate, logDelivery } = require("./messageDelivery");
+const claimMessage = createMessageGate();
+logDelivery("startup");
 
 console.log("[Startup] DISCORD_BOT_TOKEN present:", !!process.env.DISCORD_BOT_TOKEN);
 console.log("[Startup] OPENAI_API_KEY present:", !!process.env.OPENAI_API_KEY);
@@ -214,6 +217,11 @@ client.on("messageCreate", async function (message) {
     }
 
     const content = (message.content || "").trim();
+    if (!claimMessage(message.id)) {
+      logDelivery("duplicate-event-skipped", { sourceId: message.id, channelId: message.channel.id });
+      return;
+    }
+    logDelivery("received", { sourceId: message.id, channelId: message.channel.id });
     const commandLike = isCommandLike(content, client.user.id);
     if (commandLike && !isOwnCommand(content)) return;
     if (!content && !message.reference?.messageId && !message.mentions.users.has(client.user.id)) {

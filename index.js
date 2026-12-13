@@ -8,11 +8,13 @@ const { Conversation, withTyping } = require("./conversation");
 const { prepareAskInput, answerAsk } = require("./ask");
 const { isCommandLike, isOwnCommand } = require("./messageRouting");
 const { createMessageGate, logDelivery } = require("./messageDelivery");
+const { getModel } = require("./aiConfig");
 const claimMessage = createMessageGate();
 logDelivery("startup");
 
 console.log("[Startup] DISCORD_BOT_TOKEN present:", !!process.env.DISCORD_BOT_TOKEN);
 console.log("[Startup] OPENAI_API_KEY present:", !!process.env.OPENAI_API_KEY);
+console.log("[Startup] OpenAI model:", getModel());
 console.log("[Startup] SERPAPI_KEY present:", !!process.env.SERPAPI_KEY);
 
 const client = new Client({
@@ -152,7 +154,7 @@ async function summariseConversation(userId) {
     ];
 
     const completion = await openai.chat.completions.create({
-      model: "gpt-5",
+      model: getModel(),
       messages: summaryPrompt
     });
 

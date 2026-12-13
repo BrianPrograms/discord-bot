@@ -1,4 +1,5 @@
 const { extractImages } = require('./conversation');
+const { getModel } = require('./aiConfig');
 
 async function prepareAskInput(message, env = process.env) {
   const prompt = message.content.replace(/^!ask(?:\s|$)/i, '').trim();
@@ -32,18 +33,19 @@ const INSTRUCTIONS = 'You are a concise, factual, helpful assistant in a Discord
   'If an image is missing, unavailable or unreadable, explain that briefly rather than guessing its contents. ' +
   'Do not identify real people in images or infer sensitive traits. Do not use web search as a substitute for seeing an unavailable image.';
 
-async function answerAsk(openai, history, input, search) {
+async function answerAsk(openai, history, input, search, env = process.env) {
+  const model = getModel(env);
   let content = input.content;
   const complete = async messages => {
     try {
-      return await openai.chat.completions.create({ model: 'gpt-5', messages }, { timeout: 30000 });
+      return await openai.chat.completions.create({ model, messages }, { timeout: 30000 });
     } catch (error) {
       const imageError = /image|download|fetch.*url/i.test(String(error.code || '') + ' ' + String(error.message || ''));
       if (!Array.isArray(content) || ![400, 422].includes(error.status) || !imageError) throw error;
       content = input.prompt + '\nThe attached image inputs could not be loaded. You cannot see them; do not guess their contents.';
       console.warn('[Ask] Image unavailable; retrying with text context only.');
       const fallback = [...messages.slice(0, -1), { role: 'user', content }];
-      return openai.chat.completions.create({ model: 'gpt-5', messages: fallback }, { timeout: 30000 });
+      return openai.chat.completions.create({ model, messages: fallback }, { timeout: 30000 });
     }
   };
   const text = result => result.choices?.[0]?.message?.content?.trim() || '';

@@ -5,6 +5,19 @@ Copy `.env.example` to `.env` only for a new installation; preserve existing sec
 Existing features use `DISCORD_BOT_TOKEN`, `OPENAI_API_KEY`, and `SERPAPI_KEY`.
 `BOT_NAME` controls the conversational bot name.
 
+All model calls (conversation, `!ask`, image retries, search follow-ups and memory
+summaries) use `OPENAI_MODEL`, defaulting to `gpt-6.2-sol` when unset or blank.
+The selected model is logged on startup. Existing `.env` files need no change
+unless they explicitly set an older model. Choose a replacement supporting Chat
+Completions, JSON output and image input when changing this setting. Restart PM2
+with `--update-env` after changing it. Model access must be available to your API
+project; local mocked tests do not verify account access or live model quality.
+
+The former hard-coded `gpt-5` stopped accepting API requests on 11 December 2026.
+`gpt-6.2-sol` is the documented replacement:
+[OpenAI deprecations](https://developers.openai.com/api/docs/deprecations) and
+[model capabilities](https://developers.openai.com/api/docs/models/gpt-6.2-sol).
+
 ## Contextual conversations
 
 Duplicate-event protection remembers up to 10,000 incoming message IDs for one

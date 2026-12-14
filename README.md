@@ -89,10 +89,17 @@ starting with quotes, Markdown markers or brackets. No `.env` change is needed.
 with up to 60 messages from the same channel, including speakers, reply IDs, GIF
 URLs and timestamps. It fetches recent history once on first use after restart.
 Reactions use that conversation rather than just the triggering word. Length varies
-with the situation. Repeated-message chains and HAPPY BIRTHDAY spelling have
-deterministic recognition; other spelling chains are passed to the model, which
-is instructed to abstain when the next letter is ambiguous. Optional reactions
-retain a two-minute channel cooldown; direct requests bypass it and are queued.
+with the situation. Optional reactions retain a two-minute channel cooldown.
+Direct requests bypass the cooldown and are queued.
+
+The bot joins a spelling or repetition chain at most once, even across a restart.
+It waits for at least three consecutive contributions from at least two people.
+After `H A P` it can add the second `P` in HAPPY BIRTHDAY. For other spelling
+chains the model may suggest one letter or stay silent. A command, a message
+outside the pattern or a gap of five minutes ends the chain. Commands leave a
+boundary in the saved channel history without storing their contents. Standalone
+`y` and `n` confirmations do not trigger automatic replies. The bot still recognises
+the `Y` in HAPPY. Explicit requests to the bot remain eligible for a response.
 
 The model can choose an existing channel GIF or mention up to two people. Only
 members observed speaking within 30 days, still in the server, and with verified

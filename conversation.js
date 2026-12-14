@@ -79,23 +79,50 @@ function matchesName(text, name, aliases = '') {
   }));
 }
 
-function patternReply(rows, now) {
-  const recent = rows.filter(r => now - r.at < 5 * 60000).slice(-16);
-  const tail = recent.slice(-3);
-  if (tail.length === 3 && tail.every(r => !r.bot && r.text === tail[0].text) &&
-      new Set(tail.map(r => r.user)).size >= 2 && tail[0].text.length <= 100 && !/[<@]|https?:/i.test(tail[0].text)) return tail[0].text;
-  const letters = [];
-  for (let i = recent.length - 1; i >= 0 && /^[a-z]$/i.test(recent[i].text); i--) letters.unshift(recent[i]);
-  if (letters.length < 3 || letters.at(-1).bot || new Set(letters.map(r => r.user)).size < 2) return null;
-  const prefix = letters.map(r => r.text.toUpperCase()).join('');
-  const phrase = 'HAPPYBIRTHDAY';
-  return phrase.startsWith(prefix) && prefix.length < phrase.length ? phrase[prefix.length] : null;
+const CHAIN_GAP = 5 * 60000;
+const isLetter = text => /^[a-z]$/i.test(text.trim());
+
+function inspectChain(rows, now, botId) {
+  const last = rows.at(-1);
+  if (!last || last.bot || last.chainBreakAfter || now - last.at >= CHAIN_GAP) return null;
+  const text = last.text.trim();
+  const letters = isLetter(text);
+  const run = [last];
+  // Measure inactivity between consecutive messages, not the age of the first one.
+  for (let i = rows.length - 2; i >= 0; i--) {
+    const row = rows[i];
+    if (row.chainBreakAfter || rows[i + 1].at - row.at >= CHAIN_GAP) break;
+    if (row.bot && row.user !== botId) break;
+    if (letters ? !isLetter(row.text) : row.text.trim() !== text) break;
+    run.unshift(row);
+  }
+  if (!letters && run.length < 2) return null;
+  if (run.some(row => row.bot || row.chainJoined)) return { joined: true };
+  if (run.length < 3 || new Set(run.map(row => row.user)).size < 2) return { skip: true };
+
+  if (letters) {
+    const prefix = run.map(row => row.text.trim().toUpperCase()).join('').replace(/^[YN]+(?=H)/, '');
+    if (prefix.length < 3) return { skip: true };
+    // Recognise the Y in HAPPY before ruling out command confirmations.
+    const phrase = 'HAPPYBIRTHDAY';
+    if (phrase.startsWith(prefix)) return prefix === phrase ? { skip: true } : { reply: phrase[prefix.length] };
+    if (/^[yn]$/i.test(text) || /^[YN]{2}/.test(prefix)) return { skip: true };
+  }
+  if (run.slice(-3).every(row => row.text.trim() === text) &&
+      text.length <= 100 && !/[<@]|https?:/i.test(text) && text !== '[image attachment]') return { reply: text };
+  if (!letters) return { skip: true };
+  return { spelling: true };
+}
+
+function patternReply(rows, now, botId) {
+  return inspectChain(rows, now, botId)?.reply ?? null;
 }
 
 function unsolicitedDue(channel, now, random = Math.random) {
   const hour = Number(new Intl.DateTimeFormat('en-AU', { timeZone: 'Australia/Sydney', hour: '2-digit', hourCycle: 'h23' }).format(now));
   const latest = channel.rows.at(-1);
-  return hour >= 9 && hour < 21 && latest && !latest.bot && now - latest.at >= 30 * 60000 &&
+  return hour >= 9 && hour < 21 && latest && !latest.bot && !latest.chainJoined && !latest.chainBreakAfter &&
+    !isLetter(latest.text || '') && now - latest.at >= 30 * 60000 &&
     now - latest.at <= DAY && now - (channel.lastAttempt || 0) >= DAY && random() < 0.002;
 }
 
@@ -166,8 +193,19 @@ class Conversation {
     return this.writeQueue;
   }
 
+  breakChain(message) {
+    const rows = this.state.channels[message.channel.id]?.rows;
+    const previous = rows?.findLast(row => row.at <= message.createdTimestamp);
+    if (!previous || previous.chainBreakAfter) return false;
+    previous.chainBreakAfter = true;
+    return true;
+  }
+
   record(message) {
-    if (!message.author.bot && isCommandLike(message.content, this.client.user?.id)) return;
+    if (!message.author.bot && isCommandLike(message.content, this.client.user?.id)) {
+      this.breakChain(message);
+      return;
+    }
     const images = extractImages(message);
     const gifs = [
       ...Array.from(message.attachments?.values() || []).map(a => a.url),
@@ -211,8 +249,14 @@ class Conversation {
       try { referenced = await message.fetchReference(); this.record(referenced); }
       catch (error) { console.warn('[Conversation] Reply reference unavailable:', error.message); }
     }
+    const rows = this.state.channels[message.channel.id]?.rows || [];
+    const latest = rows.at(-1);
+    const isLatest = latest?.id === message.id;
+    const chain = isLatest ? inspectChain(rows, this.now(), this.client.user.id) : null;
+    // Keep the one-turn limit even after the bot's message leaves the 60-row history.
+    if (chain?.joined) latest.chainJoined = true;
     await this.save();
-    return referenced;
+    return { referenced, chain, isLatest };
   }
 
   async eligible(channel) {
@@ -325,28 +369,35 @@ Return JSON {"text":"reply or empty string", "notes":[{"userId":"ID", "sourceId"
 
   handle(message) {
     if (!message.guild) return Promise.resolve(false);
-    if (isCommandLike(message.content, this.client.user?.id)) return Promise.resolve(false);
+    if (isCommandLike(message.content, this.client.user?.id)) {
+      return this.enqueue(message.channel.id, async () => {
+        await this.loaded;
+        if (this.breakChain(message)) await this.save();
+        return false;
+      });
+    }
     if (!this.claimMessage(message.id)) {
       logDelivery('duplicate-conversation-skipped', { sourceId: message.id, channelId: message.channel.id });
       return Promise.resolve(true);
     }
     return this.enqueue(message.channel.id, async () => {
-      const reference = await this.context(message);
+      const { referenced, chain, isLatest } = await this.context(message);
       if (message.author.bot) return false;
       // The plain-text test command remains owned by the original handler.
       if (message.content.toLowerCase() === 'test') return false;
-      const direct = message.mentions.users.has(this.client.user.id) || reference?.author.id === this.client.user.id ||
+      const direct = message.mentions.users.has(this.client.user.id) || referenced?.author.id === this.client.user.id ||
         matchesName(message.content, this.env.BOT_NAME || '', this.env.BOT_NAME_ALIASES || '');
-      const channel = this.state.channels[message.channel.id];
-      const pattern = patternReply(channel?.rows || [], this.now());
-      const tail = (channel?.rows || []).slice(-3);
-      const spelling = tail.length === 3 && tail.every(r => /^[a-z]$/i.test(r.text) && this.now() - r.at < 5 * 60000) &&
-        new Set(tail.map(r => r.user)).size >= 2;
+      if (!direct && !isLatest) return false;
+      if (!direct && (chain?.joined || chain?.skip)) return true;
+      const pattern = chain?.reply;
+      const spelling = chain?.spelling;
       const cooling = this.now() - (this.lastReply.get(message.channel.id) || 0) < 2 * 60000;
       const reaction = /\b(lmao|lol|bruh|wow|omg|nah|huh|yikes|fafo|stfu|ngl|idc|fr|tbh|wtf|ikr|smh|lowk)\b/i.test(message.content);
-      if (!direct && (cooling || (!pattern && !spelling && this.random() >= (reaction ? 0.35 : 0.025)))) return false;
+      if (!direct && cooling) return Boolean(chain);
+      if (!direct && !chain && this.random() >= (reaction ? 0.35 : 0.025)) return false;
       const payload = !direct && pattern ? mentionOptions(pattern, []) :
-        await this.generate(message.channel, direct ? 'direct request: respond' : pattern || spelling ? 'join the spelling chain only if the next letter is clear; otherwise return empty text' : reaction ? 'contextual reaction' : 'optional conversational contribution', message.id);
+        await this.generate(message.channel, direct ? 'direct request: respond' : spelling ? 'join the spelling chain only if the next letter is clear; otherwise return empty text' : reaction ? 'contextual reaction' : 'optional conversational contribution', message.id);
+      if (!direct && spelling && !isLetter(payload.content)) return true;
       if (!payload.content && direct) payload.content = 'What did you want to ask me?';
       if (!payload.content) return false;
       if (!direct && pattern) await message.channel.sendTyping().catch(() => {});

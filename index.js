@@ -225,7 +225,6 @@ client.on("messageCreate", async function (message) {
     }
     logDelivery("received", { sourceId: message.id, channelId: message.channel.id });
     const commandLike = isCommandLike(content, client.user.id);
-    if (commandLike && !isOwnCommand(content)) return;
     if (!content && !message.reference?.messageId && !message.mentions.users.has(client.user.id)) {
       await conversation.context(message);
       return;
@@ -239,6 +238,7 @@ client.on("messageCreate", async function (message) {
       console.error("[Conversation] Reply failed:", err.message);
     }
 
+    if (commandLike && !isOwnCommand(content)) return;
     if (!commandLike && containsSixtySeven(content)) {
       const tenor = randomItem(sixtySevenTenors);
       await message.channel.sendTyping();

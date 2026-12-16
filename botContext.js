@@ -1,6 +1,7 @@
 const WINDOW = 5 * 60_000;
 const CACHE_LIMIT = 5;
 const PROMPT_LIMIT = 3;
+const DISCUSSION_LIMIT = 8;
 
 function botText(message) {
   const parts = [message.content];
@@ -28,6 +29,44 @@ const common = new Set(('the and but for are was were has had have you your they
   'out all get got some really like one would should could good bad think thoughts bot').split(' '));
 const reaction = /\b(wtf|wow|omg|bruh|lmao|lol|yikes|huh|nah|damn|insane|crazy|no way)\b|^\p{Extended_Pictographic}/iu;
 const followUp = /\b(thoughts|look at (?:this|that)|what just happened|what do you think|(?:this|that) (?:good|bad|rare)|what(?:'s| is) (?:this|that)|(?:my|that|this|last) (?:roll|result|pull)|what did \w+ (?:get|roll|pull))\b/i;
+
+function asksAboutBotOutput(text) {
+  return /\bbots?\b/.test(text) &&
+    /\b(messages?|msgs?|embeds?|posts?|posted|said|say|sent|send|wrote|output|results?|repl(?:y|ies|ied)|responses?|see|read|show)\b/.test(text);
+}
+
+function refersToPreviousMessage(text) {
+  return /\b(?:see|read|saw|understand|explain) (?:this|that|it)$/.test(text) ||
+    /\b(?:(?:last|previous|above) (?:message|msg|embed)|(?:message|msg|embed) (?:above|before))\b/.test(text);
+}
+
+function matchingResults(source, recent, terms) {
+  const named = recent.filter(row =>
+    source.text.includes(`<@${row.user}>`) || source.text.includes(`<@!${row.user}>`) ||
+    words([row.name, row.username].join(' ')).some(word => terms.has(word)));
+  const candidates = named.length ? named : recent;
+  const scores = candidates.map(row => new Set(words(row.text).filter(word => terms.has(word))).size);
+  const best = Math.max(...scores);
+  if (best || named.length) return candidates.filter((_, i) => scores[i] === best).slice(-PROMPT_LIMIT);
+  return [];
+}
+
+function continuesDiscussion(text, tokens, previousTokens) {
+  if (tokens.length > 12) return false;
+  if (/\b(?:rigged|lucky|luck|unfair|rare|odds|chances|worth|deserved|unreal|wild|jealous|robbed|congrats|surely not|same here)\b/.test(text)) return true;
+  if (/^(?:this|that) (?:guy|one|dude|man|thing)\b|^(?:he|she|they|it|that|this) (?:is|was|got|gets|has|always|never|really|just)\b/.test(text)) return true;
+  if (/\b(?:that|this|it|him|her|them|those|these)$/.test(text)) return true;
+  // Repeating an addressee or mention alone is weak evidence of a shared topic.
+  return tokens.some((word, i) => word.length >= 4 && !common.has(word) && !/^\d+$/.test(word) &&
+    previousTokens.includes(word) && (i !== 0 || word !== previousTokens[0]));
+}
+
+function isReaction(turn, text, tokens) {
+  if (refersToPreviousMessage(text)) return true;
+  const resultComment = /\b(?:this|that) (?:song|track|roll|result|pull|score|drop|win|loss|pick|one)\b/.test(text);
+  return tokens.length <= 7 && (resultComment || reaction.test(turn.text) || followUp.test(turn.text)) &&
+    !/\bthoughts (?:on|about) (?!this\b|that\b)/i.test(turn.text);
+}
 
 class BotContext {
   constructor(now, extractImages) {
@@ -85,30 +124,49 @@ class BotContext {
     const source = history[index];
     if (!source || source.bot || this.now() - source.at > WINDOW) return [];
     const recent = this.recent(channelId).filter(row => row.at <= source.at);
-    if (source.replyTo) return recent.filter(row => row.id === source.replyTo);
     if (!recent.length) return [];
 
-    const tokens = words(source.text);
-    const terms = new Set(tokens.filter(word => word.length >= 3 && !common.has(word)));
-    const named = recent.filter(row =>
-      source.text.includes(`<@${row.user}>`) || source.text.includes(`<@!${row.user}>`) ||
-      words([row.name, row.username].join(' ')).some(word => terms.has(word)));
-    const candidates = named.length ? named : recent;
-    const scores = candidates.map(row => new Set(words(row.text).filter(word => terms.has(word))).size);
-    const best = Math.max(...scores);
-    if (best || named.length) return candidates.filter((_, i) => scores[i] === best).slice(-PROMPT_LIMIT);
-
-    // A short reaction can refer to the immediately preceding result without naming it.
-    const latest = recent.at(-1);
-    const previous = history[index - 1];
-    if (tokens.length > 7 || /\bthoughts (?:on|about) (?!this\b|that\b)/i.test(source.text)) return [];
-    if (!reaction.test(source.text) && !followUp.test(source.text)) return [];
-    // Let a short human reaction bridge the result and a follow-up question.
-    if (previous && previous.at > latest.at) {
-      if (previous.bot || previous.chainBreakAfter || words(previous.text).length > 3 ||
-          !reaction.test(previous.text) || history[index - 2]?.at > latest.at) return [];
+    // Reconstruct the discussion only when generating a response. A message we
+    // skipped can establish the subject, but our own responses never establish it.
+    let start = index;
+    let humans = 1;
+    while (start > 0 && humans < DISCUSSION_LIMIT && !history[start - 1].chainBreakAfter) {
+      start--;
+      if (!history[start].bot) humans++;
     }
-    return [latest];
+    const linked = new Map();
+    let active = [];
+    let previousTokens = [];
+    for (let i = start; i <= index; i++) {
+      const turn = history[i];
+      if (turn.bot) continue;
+      const available = recent.filter(row => row.at <= turn.at);
+      if (!available.length) continue;
+      const latest = available.at(-1);
+      const newResult = i === 0 || latest.at > history[i - 1].at;
+      const tokens = words(turn.text);
+      const text = tokens.join(' ');
+      const terms = new Set(tokens.filter(word => word.length >= 3 && !common.has(word)));
+      const exact = available.find(row => row.id === turn.replyTo);
+      if (exact) {
+        active = [exact];
+      } else if (turn.replyTo && !history.some(row => row.id === turn.replyTo)) {
+        // Never substitute a different result for an inaccessible reference.
+        active = [];
+      } else {
+        const matches = matchingResults(turn, available, terms);
+        if (matches.length) active = matches;
+        else if (asksAboutBotOutput(text)) active = available.slice(-PROMPT_LIMIT);
+        else if (/\b(?:anyways?|btw|unrelated|by the way|changing topics?)\b/.test(text)) active = [];
+        else if (turn.replyTo) active = linked.get(turn.replyTo) || [];
+        else if (isReaction(turn, text, tokens)) {
+          if (newResult) active = [latest];
+        } else if (!continuesDiscussion(text, tokens, previousTokens)) active = [];
+      }
+      if (active.length) linked.set(turn.id, active);
+      previousTokens = tokens;
+    }
+    return active;
   }
 }
 

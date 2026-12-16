@@ -103,8 +103,16 @@ results and deletions remove them. These results do not occupy the 60 saved
 conversation slots or create member profiles.
 
 When generating a conversational response, the bot can include up to three
-results matching a bot name, mention or shared keywords. A short reaction
-immediately after a result can include that result alone. Matching is approximate.
+results matching a bot name, mention or shared keywords. Explicit questions
+about bot messages can also include the last three results without a keyword
+match, even in a reply to DiDi. A short reaction can pick up the preceding
+result. DiDi looks at up to eight human messages, including the current one,
+to follow the discussion across speakers. Replies, shared words and short
+follow-ups can keep a result relevant. Commands interrupt this lookback.
+Topic changes are detected approximately, so a result can be missed or
+carried over too long. This check runs only when generating a response and
+does not change how often DiDi decides to speak.
+
 Replying directly to a bot result while addressing DiDi is the most reliable
 way to identify it. A same-channel reply can include the referenced result
 even outside the five-minute window if Discord can still retrieve it.

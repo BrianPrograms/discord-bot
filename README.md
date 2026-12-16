@@ -102,22 +102,20 @@ fields and footers, capped at 2,000 characters per result. Edits replace cached
 results and deletions remove them. These results do not occupy the 60 saved
 conversation slots or create member profiles.
 
-When generating a conversational response, the bot can include up to three
-results matching a bot name, mention or shared keywords. Explicit questions
-about bot messages can also include the last three results without a keyword
-match, even in a reply to DiDi. A short reaction can pick up the preceding
-result. DiDi looks at up to eight human messages, including the current one,
-to follow the discussion across speakers. Replies, shared words and short
-follow-ups can keep a result relevant. Commands interrupt this lookback.
-Topic changes are detected approximately, so a result can be missed or
-carried over too long. This check runs only when generating a response and
-does not change how often DiDi decides to speak.
+When DiDi generates a conversational response, it sends recent results from
+the same channel to OpenAI even if the human message has no matching keywords.
 
-Replying directly to a bot result while addressing DiDi is the most reliable
-way to identify it. A same-channel reply can include the referenced result
-even outside the five-minute window if Discord can still retrieve it.
-Selected results are sent to OpenAI with the conversation. Their supported
-images share the existing two-image limit and vision setting.
+- Direct requests by name, @mention or reply to DiDi include the latest three
+  results from the past five minutes.
+- Casual contributions include the latest two results from the past two minutes.
+- A reply to another bot includes only the referenced result, regardless of age,
+  if Discord can retrieve it. Address DiDi in the reply to request a response.
+
+DiDi looks at up to eight human messages to flag which of those results may
+be relevant. Commands interrupt this lookback. The model is instructed to
+ignore unrelated results. The hints are approximate and do not change how
+often DiDi decides to speak. Supported bot images share the existing two-image
+limit and vision setting.
 
 `!ask` only uses another bot's output when the command explicitly replies to it
 in the same channel. The referenced text is excluded from the web search query
@@ -178,9 +176,10 @@ images available during both completion steps. Ask memory keeps only text, not
 image payloads or URLs. `BOT_VISION_ENABLED=false` disables images for both paths.
 The typing indicator refreshes throughout answer generation and web search.
 
-At most two images are included per generated response: current-message images,
-then reply-reference images, then images in the last ten channel messages from
-the past 24 hours. Images are labelled with the source message and speaker.
+Each conversational response can include up to two images. Priority goes to
+the current message and its reply reference, then bot results that match the
+discussion, then the last ten conversation messages from the past 24 hours,
+then other recent bot results. Images are labelled with their message and speaker.
 URLs are stored with the existing bounded channel history, not downloaded to disk.
 Selected images are sent to OpenAI and consume image tokens. This uses the
 [Chat Completions image-input format](https://developers.openai.com/api/docs/guides/images-vision?api-mode=chat)

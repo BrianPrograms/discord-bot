@@ -1,6 +1,6 @@
-const WINDOW = 5 * 60_000;
+const DIRECT_WINDOW = 5 * 60_000;
+const CASUAL_WINDOW = 2 * 60_000;
 const CACHE_LIMIT = 5;
-const PROMPT_LIMIT = 3;
 const DISCUSSION_LIMIT = 8;
 
 function botText(message) {
@@ -47,7 +47,7 @@ function matchingResults(source, recent, terms) {
   const candidates = named.length ? named : recent;
   const scores = candidates.map(row => new Set(words(row.text).filter(word => terms.has(word))).size);
   const best = Math.max(...scores);
-  if (best || named.length) return candidates.filter((_, i) => scores[i] === best).slice(-PROMPT_LIMIT);
+  if (best || named.length) return candidates.filter((_, i) => scores[i] === best);
   return [];
 }
 
@@ -76,7 +76,7 @@ class BotContext {
   }
 
   recent(channelId) {
-    const cutoff = this.now() - WINDOW;
+    const cutoff = this.now() - DIRECT_WINDOW;
     const rows = (this.channels.get(channelId) || []).filter(row => row.at >= cutoff);
     if (rows.length) this.channels.set(channelId, rows);
     else this.channels.delete(channelId);
@@ -91,7 +91,7 @@ class BotContext {
   }
 
   record(message) {
-    if (!message.guild || message.createdTimestamp < this.now() - WINDOW) return;
+    if (!message.guild || message.createdTimestamp < this.now() - DIRECT_WINDOW) return;
     const rows = this.remove(message.channel.id, message.id);
     const row = botRow(message, this.extractImages);
     if (!row) return;
@@ -114,18 +114,31 @@ class BotContext {
     if (message.author?.bot && message.author.id !== selfId) this.record(message);
   }
 
-  select(channelId, history, sourceId, reference) {
+  select(channelId, history, sourceId, reference, direct = false) {
     // A fetched reply can be older than the cache. Use it for this turn only.
     if (reference?.channel.id === channelId) {
       const row = botRow(reference, this.extractImages);
-      return row ? [row] : [];
+      return row ? [{ ...row, discussionMatch: true }] : [];
     }
     const index = history.findIndex(row => row.id === sourceId);
     const source = history[index];
-    if (!source || source.bot || this.now() - source.at > WINDOW) return [];
-    const recent = this.recent(channelId).filter(row => row.at <= source.at);
+    if (!source || source.bot) return [];
+    const cached = this.recent(channelId).filter(row => row.at <= source.at);
+    if (source.replyTo) {
+      const exact = cached.find(row => row.id === source.replyTo);
+      if (exact) return [{ ...exact, discussionMatch: true }];
+      // Never stand in for a deleted or inaccessible reference with another result.
+      if (!history.some(row => row.id === source.replyTo)) return [];
+    }
+    const cutoff = this.now() - (direct ? DIRECT_WINDOW : CASUAL_WINDOW);
+    const limit = direct ? 3 : 2;
+    const recent = cached.filter(row => row.at >= cutoff).slice(-limit);
     if (!recent.length) return [];
+    const matches = this.discussionMatches(history, index, recent);
+    return recent.map(row => ({ ...row, discussionMatch: matches.includes(row) }));
+  }
 
+  discussionMatches(history, index, recent) {
     // Reconstruct the discussion only when generating a response. A message we
     // skipped can establish the subject, but our own responses never establish it.
     let start = index;
@@ -156,7 +169,7 @@ class BotContext {
       } else {
         const matches = matchingResults(turn, available, terms);
         if (matches.length) active = matches;
-        else if (asksAboutBotOutput(text)) active = available.slice(-PROMPT_LIMIT);
+        else if (asksAboutBotOutput(text)) active = available;
         else if (/\b(?:anyways?|btw|unrelated|by the way|changing topics?)\b/.test(text)) active = [];
         else if (turn.replyTo) active = linked.get(turn.replyTo) || [];
         else if (isReaction(turn, text, tokens)) {

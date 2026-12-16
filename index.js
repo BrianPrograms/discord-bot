@@ -208,13 +208,21 @@ client.once("ready", async function () {
   conversation.start();
 });
 
+client.on("messageUpdate", (_, message) => {
+  conversation.botContext.update(message, client.user.id)
+    .catch(error => console.warn("[Conversation] Bot edit unavailable:", error.message));
+});
+
+client.on("messageDelete", message => conversation.botContext.remove(message.channelId, message.id));
+client.on("messageDeleteBulk", messages => {
+  for (const message of messages.values()) conversation.botContext.remove(message.channelId, message.id);
+});
+
 client.on("messageCreate", async function (message) {
   try {
     if (message.author.bot) {
-      if (message.author.id === client.user.id) {
-        await conversation.loaded;
-        conversation.record(message);
-      }
+      if (message.author.id === client.user.id) await conversation.loaded;
+      conversation.record(message);
       return;
     }
 
@@ -291,6 +299,7 @@ client.on("messageCreate", async function (message) {
 
   } catch (err) {
     console.error("[messageCreate handler error]", err);
+    if (message.author.bot) return;
     try {
       await message.channel.send("Oops, I had trouble handling your request.");
     } catch (replyErr) {

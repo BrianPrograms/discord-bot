@@ -92,6 +92,31 @@ Reactions use that conversation rather than just the triggering word. Length var
 with the situation. Optional reactions retain a two-minute channel cooldown.
 Direct requests bypass the cooldown and are queued.
 
+### Context from other Discord bots
+
+Other bots can supply context for a human's message. Their output cannot trigger
+a response, count toward a chain, or serve as a source for member notes.
+`botContext.js` keeps the five most recent results per channel in memory for
+up to five minutes. It reads plain text and embed authors, titles, descriptions,
+fields and footers, capped at 2,000 characters per result. Edits replace cached
+results and deletions remove them. These results do not occupy the 60 saved
+conversation slots or create member profiles.
+
+When generating a conversational response, the bot can include up to three
+results matching a bot name, mention or shared keywords. A short reaction
+immediately after a result can include that result alone. Matching is approximate.
+Replying directly to a bot result while addressing DiDi is the most reliable
+way to identify it. A same-channel reply can include the referenced result
+even outside the five-minute window if Discord can still retrieve it.
+Selected results are sent to OpenAI with the conversation. Their supported
+images share the existing two-image limit and vision setting.
+
+`!ask` only uses another bot's output when the command explicitly replies to it
+in the same channel. The referenced text is excluded from the web search query
+and from the question saved in ask history.
+
+### Chains and conversation memory
+
 The bot joins a spelling or repetition chain at most once, even across a restart.
 It waits for at least three consecutive contributions from at least two people.
 After `H A P` it can add the second `P` in HAPPY BIRTHDAY. For other spelling
